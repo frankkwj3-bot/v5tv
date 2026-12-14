@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  /* 右边：原本的直播画面（大小不变） */
+  #main { position: fixed; top: 0; bottom: 0; right: 0; left: 0; }
+  #yt { width: 100%; height: 100%; border: 0; }
+  /* 左边：放大镜，只显示最左边那一行繁体中文字幕 */
+  #mag { position: fixed; left: 0; top: 0; height: 100%; width: 0; overflow: hidden; background: #000; display: none; }
+  #yt2 { position: absolute; left: 0; top: 0; border: 0;
+         -webkit-transform-origin: 0 0; transform-origin: 0 0; }
+</style>
+</head>
+<body>
+<div id="main">
+  <iframe id="yt"
+    src="https://www.youtube.com/embed/ZzWBpGwKoaI?enablejsapi=1&autoplay=1&controls=0&rel=0&fs=0&disablekb=1&iv_load_policy=3&playsinline=1&origin=__ORIGIN__"
+    allow="autoplay; encrypted-media" allowfullscreen></iframe>
+</div>
+<div id="mag"></div>
+
+<script>
+  var MAG_ON = __MAG_ON__;
+  var COL_W = 0.065;   // 繁体字幕那一行大约占画面宽度的比例
+  var Y0 = 0.10;       // 往上移一点，避免字幕下端被切到
+  var player = null, player2 = null, playing = false;
+
+  function report(fn, v) { try { Android[fn](String(v)); } catch (e) {} }
+
+  // s = 放大倍数，x0 = 字幕在画面中的左边位置（0～1）
+  function layout(s, x0) {
+    var mag = document.getElementById('mag');
+    var main = document.getElementById('main');
+    if (!MAG_ON) { mag.style.display = 'none'; main.style.left = '0px'; return; }
+    var W = window.innerWidth, H = window.innerHeight;
+    var pw = Math.round(COL_W * s * W);
+    mag.style.display = 'block';
+    mag.style.width = pw + 'px';
+    main.style.left = pw + 'px';
+    var f = document.getElementById('yt2');
+    if (f) {
+      f.style.width = W + 'px';
+      f.style.height = H + 'px';
+      var t = 'translate(' + Math.round(-x0 * s * W) + 'px,' + Math.round(-Y0 * s * H) + 'px) scale(' + s + ')';
+      f.style.webkitTransform = t;
+      f.style.transform = t;
+    }
+  }
+
+  if (MAG_ON) {
+    document.getElementById('mag').innerHTML =
+      '<iframe id="yt2" src="https://www.youtube.com/embed/ZzWBpGwKoaI?enablejsapi=1&autoplay=1&mute=1&controls=0&rel=0&fs=0&disablekb=1&iv_load_policy=3&playsinline=1&origin=__ORIGIN__" allow="autoplay; encrypted-media"></iframe>';
+  }
+  layout(__MAG_SCALE__, __MAG_X__);
+
+  function kick() {
+    // 若有声自动播放被挡，先静音播放再打开声音
+    if (!playing && player) {
+      try {
+        player.mute(); player.playVideo();
+        setTimeout(function () { try { player.unMute(); player.setVolume(100); } catch (e) {} }, 1500);
+      } catch (e) {}
+    }
+  }
+
+  function onYouTubeIframeAPIReady() {
+    player = new YT.Player('yt', {
+      events: {
+        onReady: function () { player.playVideo(); setTimeout(kick, 5000); },
+        onStateChange: function (e) {
+          playing = (e.data === 1);
+          report('state', e.data);
+          if (e.data === 2 || e.data === 5) setTimeout(function () { player.playVideo(); }, 2000); // 被暂停就继续播
+        },
+        onError: function (e) { report('error', e.data); }
+      }
+    });
+    if (MAG_ON) {
+      player2 = new YT.Player('yt2', {
+        events: {
+          onReady: function () { player2.mute(); player2.playVideo(); },
+          onStateChange: function (e) {
+            if (e.data === 0 || e.data === 2 || e.data === 5) setTimeout(function () { player2.playVideo(); }, 2000);
+          }
+        }
+      });
+    }
+  }
+
+  // 让左边放大镜的字幕跟右边主画面同步：每 4 秒比对一次时间，差太多就跳到同一个位置
+  var lastSeek = 0;
+  function syncMag() {
+    try {
+      if (!MAG_ON || !player || !player2 || !player.getCurrentTime || !player2.getCurrentTime) return;
+      if (player.getPlayerState() !== 1) return;
+      var t1 = player.getCurrentTime(), t2 = player2.getCurrentTime();
+      var d = t1 - t2;
+      var now = Date.now();
+      if (Math.abs(d) > 0.6 && now - lastSeek > 8000) {
+        lastSeek = now;
+        player2.seekTo(t1 + 0.3, true);
+        player2.playVideo();
+      }
+    } catch (e) {}
+  }
+  setInterval(syncMag, 4000);
+
+  setTimeout(function () { if (typeof YT === 'undefined') report('error', 'noapi'); }, 20000);
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
